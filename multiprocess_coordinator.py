@@ -24,17 +24,7 @@ class MultiprocessConfig(BaseSettings):
     SHUTDOWN_TIMEOUT_SECONDS: float = Field(default=20, gt=0, allow_inf_nan=False)
 
 
-def _configure_logging() -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format='%(asctime)s %(levelname)s [%(processName)s:%(process)d] %(name)s: %(message)s',
-    )
-
-
-def _run_worker(
-    worker_fn: Callable[[Callable[[], bool]], None],
-    configure_logging: Callable[[], None],
-) -> None:
+def _run_worker(worker_fn: Callable[[Callable[[], bool]], None]) -> None:
     shutdown_requested = False
 
     def request_shutdown(_signum, _frame):
@@ -46,7 +36,6 @@ def _run_worker(
 
     signal.signal(signal.SIGTERM, request_shutdown)
     signal.signal(signal.SIGINT, request_shutdown)
-    configure_logging()
     if not should_stop():
         worker_fn(should_stop)
 
@@ -66,18 +55,14 @@ class MultiprocessCoordinator:
         self,
         worker_fn: Callable[[Callable[[], bool]], None],
         config: MultiprocessConfig | None = None,
-        *,
-        configure_logging: Callable[[], None] = _configure_logging,
     ):
         self.worker_fn = worker_fn
         self.config = config if config is not None else MultiprocessConfig()
-        self.configure_logging = configure_logging
 
     def run(self) -> None:
         """Call from the main thread under an if __name__ == '__main__' guard.
 
-        worker_fn and configure_logging must be importable by spawned children.
-        configure_logging runs in each child; configure the parent's logging at entrypoint.
+        worker_fn must be importable by spawned children and configure its own logging.
         """
         ctx = multiprocessing.get_context('spawn')
         slots = [_WorkerSlot() for _ in range(self.config.PROCESSES)]
@@ -118,7 +103,7 @@ class MultiprocessCoordinator:
                         continue
                     process = ctx.Process(
                         target=_run_worker,
-                        args=(self.worker_fn, self.configure_logging),
+                        args=(self.worker_fn,),
                         name=f'migration-worker-{index}',
                         daemon=False,
                     )
